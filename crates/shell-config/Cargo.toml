@@ -1,0 +1,12 @@
+[package]
+name = "shell-config"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+shell-core = { path = "../shell-core" }
+shell-pipeline = { path = "../shell-pipeline" }
+toml = "1.2"

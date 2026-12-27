@@ -1,0 +1,14 @@
+[package]
+name = "shell-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nu-ansi-term = "0.50.3"
+reedline = "0.54.0"
+shell-config = { path = "../shell-config" }
+shell-core = { path = "../shell-core" }
+shell-lang = { path = "../shell-lang" }
+shell-pipeline = { path = "../shell-pipeline" }

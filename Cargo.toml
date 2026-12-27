@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/shell-pipeline",
+    "crates/shell-lang",
+    "crates/shell-core",
+    "crates/shell-builtins",
+    "crates/shell-config",
+    "crates/shell-plugins",
+    "crates/shell-pkg",
+    "crates/shell-editor",
+    "crates/shell-terminal",
+    "crates/shell-cli",
+]
+
+[workspace.package]
+version = "0.8.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.75"

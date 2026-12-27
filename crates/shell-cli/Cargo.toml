@@ -1,0 +1,20 @@
+[package]
+name = "shell-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "nextsh"
+path = "src/main.rs"
+
+[dependencies]
+shell-builtins = { path = "../shell-builtins" }
+shell-config = { path = "../shell-config" }
+shell-core = { path = "../shell-core" }
+shell-editor = { path = "../shell-editor" }
+shell-pipeline = { path = "../shell-pipeline" }
+shell-pkg = { path = "../shell-pkg" }
+shell-plugins = { path = "../shell-plugins" }
+shell-terminal = { path = "../shell-terminal" }

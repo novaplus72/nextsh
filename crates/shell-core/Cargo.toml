@@ -1,0 +1,10 @@
+[package]
+name = "shell-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+shell-lang = { path = "../shell-lang" }
+shell-pipeline = { path = "../shell-pipeline" }

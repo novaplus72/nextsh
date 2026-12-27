@@ -1,0 +1,13 @@
+[package]
+name = "shell-builtins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+csv = "1"
+serde_json = "1"
+shell-core = { path = "../shell-core" }
+shell-pipeline = { path = "../shell-pipeline" }
+toml = "1.2"
