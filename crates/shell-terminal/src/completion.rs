@@ -535,7 +535,7 @@ pub fn suggest_similar_command<'a>(input: &str, candidates: &'a [String]) -> Opt
     if input.len() < 2 {
         return None;
     }
-    let max_dist = if input.len() <= 4 { 1 } else { 2 };
+    let max_dist = if input.len() <= 3 { 1 } else { 2 };
     let mut best: Option<(usize, &str)> = None;
     for candidate in candidates {
         if candidate == input {
