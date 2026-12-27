@@ -4,7 +4,7 @@ pub mod context;
 pub mod evaluator;
 
 pub use command::{Command, CompletionSpec, EvaluatedCall, Signature};
-pub use context::{ExecutionContext, UserFunction};
+pub use context::{BackgroundJob, ExecutionContext, UserFunction};
 use shell_pipeline::{PipelineData, ShellError};
 
 /// Parses and executes a source snippet inside the given session context.

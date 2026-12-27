@@ -580,11 +580,7 @@ impl Editor {
             EditorKey::Char('y') | EditorKey::Char('Y') | EditorKey::Ctrl('q') => true,
             EditorKey::Char('s') | EditorKey::Char('S') => {
                 let saved = self.save_with_store(store, None);
-                if saved {
-                    true
-                } else {
-                    false
-                }
+                saved
             }
             EditorKey::Esc | EditorKey::Char('n') | EditorKey::Char('N') => {
                 self.mode = EditorMode::Normal;
@@ -730,14 +726,14 @@ impl Editor {
             let end = (self.col_offset + text_cols).min(chars.len());
 
             let mut prev_style: Option<&'static str> = None;
-            for col in start..end {
+            for (col, ch) in chars.iter().enumerate().take(end).skip(start) {
                 let style = self.style_for_cell(file_row, col, tokens.get(col).copied().unwrap_or(TokenKind::Normal));
                 if prev_style != Some(style) {
                     rendered.push_str("\x1b[0m");
                     rendered.push_str(style);
                     prev_style = Some(style);
                 }
-                rendered.push(chars[col]);
+                rendered.push(*ch);
             }
             rendered.push_str("\x1b[0m\x1b[K");
             out_lines.push(rendered);

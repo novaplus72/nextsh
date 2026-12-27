@@ -73,7 +73,7 @@ mod tests {
         ed.open_with_store(&store, Path::new("note.txt"));
         ed.handle_key(&mut store, EditorKey::End, 20, 60);
         ed.handle_key(&mut store, EditorKey::Char('!'), 20, 60);
-        assert!(ed.handle_key(&mut store, EditorKey::Ctrl('s'), 20, 60) == false);
+        assert!(!ed.handle_key(&mut store, EditorKey::Ctrl('s'), 20, 60));
         assert_eq!(store.get("note.txt"), Some("eski!"));
         assert!(!ed.buffer.dirty);
     }

@@ -693,7 +693,7 @@ impl Command for SleepCmd {
         let ms = call.arg_int(0).ok_or_else(|| {
             ShellError::new("SLEEP_ARGS", "Kullanım: `sleep <milisaniye>`").with_span(call.span)
         })?;
-        let clamped = ms.max(0).min(60_000) as u64;
+        let clamped = ms.clamp(0, 60_000) as u64;
         std::thread::sleep(std::time::Duration::from_millis(clamped));
         Ok(PipelineData::Empty)
     }

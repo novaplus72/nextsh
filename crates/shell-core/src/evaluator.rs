@@ -267,7 +267,8 @@ fn run_external(
 
 pub fn eval_expr(ctx: &mut ExecutionContext, expr: &Expr) -> Result<Value, ShellError> {
     match expr {
-        Expr::LiteralString(s, _) | Expr::Word(s, _) => Ok(Value::String(s.clone())),
+        Expr::LiteralString(s, _) => Ok(Value::String(interpolate_string(ctx, s))),
+        Expr::Word(s, _) => Ok(Value::String(s.clone())),
         Expr::Int(n, _) => Ok(Value::Int(*n)),
         Expr::Float(f, _) => Ok(Value::Float(*f)),
         Expr::Bool(b, _) => Ok(Value::Bool(*b)),
