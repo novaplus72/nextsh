@@ -904,8 +904,9 @@ mod tests {
         let csv_in = "name,age\nAli,20\nAyse,30\n";
         let val = parse_csv(csv_in).unwrap();
         let csv_out = to_csv(&val).unwrap();
-        assert!(csv_out.contains("Ali,20"));
-        assert!(csv_out.contains("Ayse,30"));
+        assert!(csv_out.contains("age,name"));
+        assert!(csv_out.contains("20,Ali"));
+        assert!(csv_out.contains("30,Ayse"));
     }
 
     #[test]

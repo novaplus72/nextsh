@@ -377,6 +377,12 @@ impl Parser {
             TokenKind::StringLit(s) => Ok(Expr::LiteralString(s, tok.span)),
             TokenKind::Var(name) => Ok(Expr::Var(name, tok.span)),
             TokenKind::Word(w) => Ok(classify_word(w, tok.span)),
+            TokenKind::EqEq => Ok(Expr::Word("==".to_string(), tok.span)),
+            TokenKind::NotEq => Ok(Expr::Word("!=".to_string(), tok.span)),
+            TokenKind::Lt => Ok(Expr::Word("<".to_string(), tok.span)),
+            TokenKind::LtEq => Ok(Expr::Word("<=".to_string(), tok.span)),
+            TokenKind::Gt => Ok(Expr::Word(">".to_string(), tok.span)),
+            TokenKind::GtEq => Ok(Expr::Word(">=".to_string(), tok.span)),
             TokenKind::LBracket => {
                 let mut items = Vec::new();
                 while !self.is_at_end() && !self.check(&TokenKind::RBracket) {
