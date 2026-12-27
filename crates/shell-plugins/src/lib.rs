@@ -62,7 +62,11 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), ShellError> {
     }
 
     let entry_path = Path::new(&manifest.entrypoint);
-    if manifest.entrypoint.trim().is_empty() || entry_path.is_absolute() {
+    if manifest.entrypoint.trim().is_empty()
+        || entry_path.is_absolute()
+        || manifest.entrypoint.starts_with('/')
+        || manifest.entrypoint.starts_with('\\')
+    {
         return Err(ShellError::new(
             "PLUGIN_INVALID_ENTRY",
             "Eklenti `entrypoint` göreli bir dosya yolu olmalıdır",
