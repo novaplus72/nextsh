@@ -709,15 +709,12 @@ impl Command for JobsCmd {
     }
     fn run(&self, ctx: &mut ExecutionContext, _call: &EvaluatedCall, _input: PipelineData) -> Result<PipelineData, ShellError> {
         let mut rows = Vec::new();
-        let mut alive = Vec::new();
+        let mut remaining = Vec::new();
         for mut job in ctx.jobs.drain(..) {
-            let status = match job.child.try_wait() {
-                Ok(Some(st)) => format!("bitti ({})", st.code().unwrap_or(0)),
-                Ok(None) => {
-                    alive.push(job.id);
-                    "çalışıyor".to_string()
-                }
-                Err(_) => "bilinmiyor".to_string(),
+            let (status, is_alive) = match job.child.try_wait() {
+                Ok(Some(st)) => (format!("bitti ({})", st.code().unwrap_or(0)), false),
+                Ok(None) => ("çalışıyor".to_string(), true),
+                Err(_) => ("bilinmiyor".to_string(), false),
             };
             let mut rec = BTreeMap::new();
             rec.insert("id".to_string(), Value::Int(job.id as i64));
@@ -725,10 +722,11 @@ impl Command for JobsCmd {
             rec.insert("status".to_string(), Value::String(status));
             rec.insert("command".to_string(), Value::String(job.command.clone()));
             rows.push(Value::Record(rec));
-            if alive.last() == Some(&job.id) {
-                ctx.jobs.push(job);
+            if is_alive {
+                remaining.push(job);
             }
         }
+        ctx.jobs = remaining;
         if rows.is_empty() {
             return Ok(PipelineData::Value(Value::String("Arka planda çalışan iş yok.".to_string())));
         }
