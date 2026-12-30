@@ -22,6 +22,8 @@ pub fn register(ctx: &mut ExecutionContext) {
         Arc::new(GetCmd),
         Arc::new(FlattenCmd),
         Arc::new(JoinCmd),
+        Arc::new(SortCmd),
+        Arc::new(MathCmd),
     ];
     for cmd in cmds {
         ctx.register_command(cmd);
@@ -880,6 +882,149 @@ impl Command for JoinCmd {
     }
 }
 
+
+struct SortCmd;
+impl Command for SortCmd {
+    fn name(&self) -> &str {
+        "sort"
+    }
+    fn description(&self) -> &str {
+        "Metin satırlarını veya listeyi sıralar (-r ile tersine)"
+    }
+    fn signature(&self) -> Signature {
+        Signature {
+            usage: "sort [-r]".to_string(),
+            flags: vec!["-r".to_string()],
+            accepts_pipeline_input: true,
+        }
+    }
+    fn run(&self, _ctx: &mut ExecutionContext, call: &EvaluatedCall, input: PipelineData) -> Result<PipelineData, ShellError> {
+        let rev = call.arg_string(0).as_deref() == Some("-r");
+        match input.into_value() {
+            Value::List(mut items) => {
+                items.sort_by_key(Value::to_plain_string);
+                if rev {
+                    items.reverse();
+                }
+                Ok(PipelineData::Value(Value::List(items)))
+            }
+            Value::String(s) => {
+                let mut lines: Vec<&str> = s.lines().collect();
+                lines.sort_unstable();
+                if rev {
+                    lines.reverse();
+                }
+                Ok(PipelineData::Value(Value::String(lines.join("\n"))))
+            }
+            other => Ok(PipelineData::Value(other)),
+        }
+    }
+}
+
+
+struct MathCmd;
+impl Command for MathCmd {
+    fn name(&self) -> &str {
+        "math"
+    }
+    fn description(&self) -> &str {
+        "Sayısal liste, tablo sütunu veya satırlar üzerinde istatistik hesaplar (sum, avg, min, max, median)"
+    }
+    fn signature(&self) -> Signature {
+        Signature {
+            usage: "math <sum|avg|min|max|median> [alan]".to_string(),
+            flags: Vec::new(),
+            accepts_pipeline_input: true,
+        }
+    }
+    fn completions(&self) -> Vec<CompletionSpec> {
+        vec![
+            CompletionSpec { value: "sum".to_string(), description: "Toplam".to_string() },
+            CompletionSpec { value: "avg".to_string(), description: "Ortalama".to_string() },
+            CompletionSpec { value: "min".to_string(), description: "En küçük değer".to_string() },
+            CompletionSpec { value: "max".to_string(), description: "En büyük değer".to_string() },
+            CompletionSpec { value: "median".to_string(), description: "Medyan".to_string() },
+        ]
+    }
+    fn run(&self, _ctx: &mut ExecutionContext, call: &EvaluatedCall, input: PipelineData) -> Result<PipelineData, ShellError> {
+        let op = call.arg_string(0).ok_or_else(|| {
+            ShellError::new("MATH_ARGS", "Kullanım: `math <sum|avg|min|max|median> [alan]`")
+                .with_span(call.span)
+        })?;
+        let field = call.arg_string(1);
+        let nums = extract_numbers(&input.into_value(), field.as_deref());
+        if nums.is_empty() {
+            return Err(ShellError::new("MATH_EMPTY", "Hesaplanacak sayısal değer bulunamadı")
+                .with_span(call.span));
+        }
+        let result = match op.as_str() {
+            "sum" => nums.iter().copied().sum::<f64>(),
+            "avg" => nums.iter().copied().sum::<f64>() / nums.len() as f64,
+            "min" => nums.iter().copied().fold(f64::INFINITY, f64::min),
+            "max" => nums.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            "median" => {
+                let mut sorted = nums;
+                sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                let mid = sorted.len() / 2;
+                if sorted.len() % 2 == 1 {
+                    sorted[mid]
+                } else {
+                    (sorted[mid - 1] + sorted[mid]) / 2.0
+                }
+            }
+            other => {
+                return Err(ShellError::new(
+                    "MATH_OP",
+                    format!("Desteklenmeyen işlem: `{}` (sum, avg, min, max, median)", other),
+                )
+                .with_span(call.span));
+            }
+        };
+        let val = if result.fract().abs() < 1e-12 && result.abs() < i64::MAX as f64 {
+            Value::Int(result.round() as i64)
+        } else {
+            Value::Float(result)
+        };
+        Ok(PipelineData::Value(val))
+    }
+}
+
+fn extract_numbers(val: &Value, field: Option<&str>) -> Vec<f64> {
+    let mut out = Vec::new();
+    match val {
+        Value::List(items) => {
+            for item in items {
+                match (item, field) {
+                    (Value::Record(map), Some(f)) => {
+                        if let Some(n) = map.get(f).and_then(as_number) {
+                            out.push(n);
+                        }
+                    }
+                    (v, None) => {
+                        if let Some(n) = as_number(v) {
+                            out.push(n);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Value::String(s) => {
+            for line in s.lines() {
+                if let Ok(n) = line.trim().parse::<f64>() {
+                    out.push(n);
+                }
+            }
+        }
+        other => {
+            if let Some(n) = as_number(other) {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -915,5 +1060,20 @@ mod tests {
         let Value::Record(map) = val else { panic!("expected record") };
         assert_eq!(map.get("name"), Some(&Value::String("nextsh".to_string())));
         assert_eq!(map.get("port"), Some(&Value::Int(8080)));
+    }
+
+    #[test]
+    fn math_pipeline_operations_work() {
+        let mut ctx = ExecutionContext::new();
+        register(&mut ctx);
+        let cmd = r#"echo '[{"v":10},{"v":20},{"v":30}]' | from json | math avg v"#;
+        let out = execute(&mut ctx, cmd).unwrap().into_value();
+        assert_eq!(out, Value::Int(20));
+
+        let cmd_sum = r#"echo '[{"v":10},{"v":20},{"v":30}]' | from json | math sum v"#;
+        assert_eq!(execute(&mut ctx, cmd_sum).unwrap().into_value(), Value::Int(60));
+
+        let cmd_med = r#"echo '[{"v":5},{"v":15},{"v":25},{"v":35}]' | from json | math median v"#;
+        assert_eq!(execute(&mut ctx, cmd_med).unwrap().into_value(), Value::Int(20));
     }
 }

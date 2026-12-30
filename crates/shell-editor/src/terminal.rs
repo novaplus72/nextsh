@@ -99,6 +99,16 @@ fn map_key_event(ev: KeyEvent) -> Option<EditorKey> {
             return Some(EditorKey::Ctrl(c.to_ascii_lowercase()));
         }
     }
+    if ev.modifiers.contains(KeyModifiers::ALT) {
+        return match ev.code {
+            KeyCode::Up => Some(EditorKey::AltUp),
+            KeyCode::Down => Some(EditorKey::AltDown),
+            KeyCode::Left => Some(EditorKey::AltLeft),
+            KeyCode::Right => Some(EditorKey::AltRight),
+            KeyCode::Char('/') => Some(EditorKey::Ctrl('/')),
+            _ => None,
+        };
+    }
     match ev.code {
         KeyCode::Char(c) => Some(EditorKey::Char(c)),
         KeyCode::Enter => Some(EditorKey::Enter),

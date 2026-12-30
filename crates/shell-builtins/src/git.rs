@@ -129,7 +129,7 @@ fn run_git_passthrough(ctx: &mut ExecutionContext, args: &[String], call: &Evalu
     Ok(PipelineData::Empty)
 }
 
-fn run_git_capture(ctx: &mut ExecutionContext, args: &[&str], err_code: &str, call: &EvaluatedCall) -> Result<String, ShellError> {
+fn run_git_capture(ctx: &mut ExecutionContext, args: &[&str], err_code: &'static str, call: &EvaluatedCall) -> Result<String, ShellError> {
     let out = ProcessCommand::new("git")
         .args(args)
         .output()
@@ -187,10 +187,12 @@ pub fn parse_status_porcelain(text: &str) -> Vec<Value> {
         if line.len() < 4 {
             continue;
         }
-        let raw_xy = &line[..2];
+        let (Some(raw_xy), Some(file_slice)) = (line.get(..2), line.get(3..)) else {
+            continue;
+        };
         let code = raw_xy.trim().to_string();
         let state = classify_status(raw_xy).to_string();
-        let file = line[3..].to_string();
+        let file = file_slice.to_string();
         let mut rec = BTreeMap::new();
         rec.insert("status".to_string(), Value::String(code));
         rec.insert("state".to_string(), Value::String(state));

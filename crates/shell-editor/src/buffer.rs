@@ -247,6 +247,75 @@ impl TextBuffer {
         }
     }
 
+    pub fn move_line_up(&mut self) -> bool {
+        if self.cursor.row == 0 {
+            return false;
+        }
+        self.push_undo();
+        self.lines.swap(self.cursor.row, self.cursor.row - 1);
+        self.cursor.row -= 1;
+        self.dirty = true;
+        true
+    }
+
+    pub fn move_line_down(&mut self) -> bool {
+        if self.cursor.row + 1 >= self.lines.len() {
+            return false;
+        }
+        self.push_undo();
+        self.lines.swap(self.cursor.row, self.cursor.row + 1);
+        self.cursor.row += 1;
+        self.dirty = true;
+        true
+    }
+
+    pub fn toggle_line_comment(&mut self, prefix: &str) {
+        self.push_undo();
+        let line = &mut self.lines[self.cursor.row];
+        let trimmed_start = line.len() - line.trim_start().len();
+        let token_space = format!("{} ", prefix);
+        if line[trimmed_start..].starts_with(&token_space) {
+            line.replace_range(trimmed_start..trimmed_start + token_space.len(), "");
+            self.cursor.col = self.cursor.col.saturating_sub(token_space.chars().count());
+        } else if line[trimmed_start..].starts_with(prefix) {
+            line.replace_range(trimmed_start..trimmed_start + prefix.len(), "");
+            self.cursor.col = self.cursor.col.saturating_sub(prefix.chars().count());
+        } else {
+            line.insert_str(trimmed_start, &token_space);
+            self.cursor.col += token_space.chars().count();
+        }
+        self.clamp_cursor();
+        self.dirty = true;
+    }
+
+    pub fn backspace_pair(&mut self) -> bool {
+        if self.cursor.col == 0 {
+            return false;
+        }
+        let line = &self.lines[self.cursor.row];
+        let chars: Vec<char> = line.chars().collect();
+        let prev = chars.get(self.cursor.col - 1).copied();
+        let next = chars.get(self.cursor.col).copied();
+        let is_pair = matches!(
+            (prev, next),
+            (Some('('), Some(')'))
+                | (Some('['), Some(']'))
+                | (Some('{'), Some('}'))
+                | (Some('"'), Some('"'))
+                | (Some('\''), Some('\''))
+        );
+        if !is_pair {
+            return false;
+        }
+        self.push_undo();
+        let start = char_to_byte_idx(&self.lines[self.cursor.row], self.cursor.col - 1);
+        let end = char_to_byte_idx(&self.lines[self.cursor.row], self.cursor.col + 1);
+        self.lines[self.cursor.row].replace_range(start..end, "");
+        self.cursor.col -= 1;
+        self.dirty = true;
+        true
+    }
+
     pub fn duplicate_line(&mut self) {
         self.push_undo();
         let copy = self.lines[self.cursor.row].clone();

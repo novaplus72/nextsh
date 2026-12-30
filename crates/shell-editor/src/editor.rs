@@ -24,6 +24,10 @@ pub enum EditorKey {
     F(u8),
     ScrollUp,
     ScrollDown,
+    AltUp,
+    AltDown,
+    AltLeft,
+    AltRight,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +40,17 @@ pub enum EditorMode {
     GotoLinePrompt,
     ReplaceSearchPrompt,
     ReplaceWithPrompt,
+    QuickOpenPrompt,
+}
+
+/// Snapshot of an inactive open buffer/tab.
+#[derive(Debug, Clone)]
+pub struct OpenTab {
+    pub buffer: TextBuffer,
+    pub path: Option<PathBuf>,
+    pub language: Language,
+    pub row_offset: usize,
+    pub col_offset: usize,
 }
 
 /// Rendered terminal frame containing ANSI lines and 0-based screen cursor coords.
@@ -64,6 +79,8 @@ pub struct Editor {
     clipboard: String,
     pub theme_name: String,
     tab_width: usize,
+    tabs: Vec<OpenTab>,
+    active_tab: usize,
 }
 
 impl Default for Editor {
@@ -91,7 +108,92 @@ impl Editor {
             clipboard: String::new(),
             theme_name: "default".to_string(),
             tab_width: 4,
+            tabs: vec![OpenTab {
+                buffer: TextBuffer::new_empty(),
+                path: None,
+                language: Language::Plain,
+                row_offset: 0,
+                col_offset: 0,
+            }],
+            active_tab: 0,
         }
+    }
+
+    pub fn tab_count(&self) -> usize {
+        self.tabs.len()
+    }
+
+    fn save_active_tab(&mut self) {
+        if let Some(slot) = self.tabs.get_mut(self.active_tab) {
+            slot.buffer = self.buffer.clone();
+            slot.path = self.path.clone();
+            slot.language = self.language;
+            slot.row_offset = self.row_offset;
+            slot.col_offset = self.col_offset;
+        }
+    }
+
+    fn load_active_tab(&mut self) {
+        if let Some(slot) = self.tabs.get(self.active_tab).cloned() {
+            self.buffer = slot.buffer;
+            self.path = slot.path;
+            self.language = slot.language;
+            self.row_offset = slot.row_offset;
+            self.col_offset = slot.col_offset;
+            self.clear_search();
+        }
+    }
+
+    pub fn new_tab(&mut self) {
+        self.save_active_tab();
+        self.tabs.push(OpenTab {
+            buffer: TextBuffer::new_empty(),
+            path: None,
+            language: Language::Plain,
+            row_offset: 0,
+            col_offset: 0,
+        });
+        self.active_tab = self.tabs.len() - 1;
+        self.load_active_tab();
+        self.status = format!("Yeni sekme ({}/{})", self.active_tab + 1, self.tabs.len());
+    }
+
+    pub fn switch_tab(&mut self, forward: bool) {
+        if self.tabs.len() <= 1 {
+            return;
+        }
+        self.save_active_tab();
+        if forward {
+            self.active_tab = (self.active_tab + 1) % self.tabs.len();
+        } else {
+            self.active_tab = (self.active_tab + self.tabs.len() - 1) % self.tabs.len();
+        }
+        self.load_active_tab();
+        self.status = format!("Sekme {}/{}", self.active_tab + 1, self.tabs.len());
+    }
+
+    pub fn close_active_tab(&mut self) -> bool {
+        if self.buffer.dirty {
+            self.status = "Bu sekmede kaydedilmemiş değişiklik var (önce Ctrl+S veya Ctrl+Q)".to_string();
+            return false;
+        }
+        if self.tabs.len() <= 1 {
+            self.buffer = TextBuffer::new_empty();
+            self.path = None;
+            self.language = Language::Plain;
+            self.row_offset = 0;
+            self.col_offset = 0;
+            self.save_active_tab();
+            self.status = "Tampon temizlendi".to_string();
+            return true;
+        }
+        self.tabs.remove(self.active_tab);
+        if self.active_tab >= self.tabs.len() {
+            self.active_tab = self.tabs.len() - 1;
+        }
+        self.load_active_tab();
+        self.status = format!("Sekme kapatıldı ({}/{})", self.active_tab + 1, self.tabs.len());
+        true
     }
 
     pub fn open_with_store<S: FileStore>(&mut self, store: &S, path: &Path) {
@@ -179,6 +281,10 @@ impl Editor {
                 self.handle_replace_with_key(key);
                 false
             }
+            EditorMode::QuickOpenPrompt => {
+                self.handle_quick_open_key(store, key);
+                false
+            }
         };
         self.ensure_cursor_visible(viewport_rows, viewport_cols);
         should_quit
@@ -225,8 +331,26 @@ impl Editor {
                 self.jump_match(true);
                 false
             }
+            EditorKey::Ctrl('t') => {
+                self.new_tab();
+                false
+            }
+            EditorKey::Ctrl('w') => {
+                self.close_active_tab();
+                false
+            }
+            EditorKey::AltRight => {
+                self.switch_tab(true);
+                false
+            }
+            EditorKey::AltLeft => {
+                self.switch_tab(false);
+                false
+            }
             EditorKey::Ctrl('p') => {
-                self.jump_match(false);
+                self.mode = EditorMode::QuickOpenPrompt;
+                self.prompt_input.clear();
+                self.status = "Hızlı aç (dosya adı parçası · Enter aç · Esc iptal)".to_string();
                 false
             }
             EditorKey::Ctrl('z') => {
@@ -317,7 +441,14 @@ impl Editor {
                     '\'' => Some('\''),
                     _ => None,
                 };
-                if let Some(close) = closing {
+                let next_char = self
+                    .buffer
+                    .line(self.buffer.cursor.row)
+                    .chars()
+                    .nth(self.buffer.cursor.col);
+                if matches!(ch, ')' | ']' | '}' | '"' | '\'') && next_char == Some(ch) {
+                    self.buffer.move_right();
+                } else if let Some(close) = closing {
                     self.buffer.insert_char(ch);
                     self.buffer.insert_char(close);
                     self.buffer.move_left();
@@ -339,8 +470,31 @@ impl Editor {
                 false
             }
             EditorKey::Backspace => {
-                self.buffer.backspace();
+                if !self.buffer.backspace_pair() {
+                    self.buffer.backspace();
+                }
                 self.refresh_search_matches(false);
+                false
+            }
+            EditorKey::AltUp => {
+                if self.buffer.move_line_up() {
+                    self.status = "Satır yukarı taşındı".to_string();
+                }
+                false
+            }
+            EditorKey::AltDown => {
+                if self.buffer.move_line_down() {
+                    self.status = "Satır aşağı taşındı".to_string();
+                }
+                false
+            }
+            EditorKey::Ctrl('/') => {
+                if let Some(prefix) = self.language.line_comment() {
+                    self.buffer.toggle_line_comment(prefix);
+                    self.status = format!("Yorum satırı değiştirildi (`{}`)", prefix);
+                } else {
+                    self.status = "Bu dil için tek satır yorum öneki tanımlı değil".to_string();
+                }
                 false
             }
             EditorKey::Delete => {
@@ -529,6 +683,37 @@ impl Editor {
                     self.replace_from = std::mem::take(&mut self.prompt_input);
                     self.mode = EditorMode::ReplaceWithPrompt;
                     self.status = format!("`{}` ne ile değiştirilsin?:", self.replace_from);
+                }
+            }
+            EditorKey::Backspace => {
+                self.prompt_input.pop();
+            }
+            EditorKey::Char(ch) => {
+                self.prompt_input.push(ch);
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_quick_open_key<S: FileStore>(&mut self, store: &S, key: EditorKey) {
+        match key {
+            EditorKey::Esc => {
+                self.mode = EditorMode::Normal;
+                self.prompt_input.clear();
+                self.status = "Hızlı açma iptal edildi".to_string();
+            }
+            EditorKey::Enter => {
+                let query = self.prompt_input.trim().to_ascii_lowercase();
+                self.mode = EditorMode::Normal;
+                self.prompt_input.clear();
+                if query.is_empty() {
+                    return;
+                }
+                if let Some(found) = find_first_matching_file(Path::new("."), &query, 0) {
+                    self.new_tab();
+                    self.open_with_store(store, &found);
+                } else {
+                    self.status = format!("Eşleşen dosya bulunamadı: `{}`", query);
                 }
             }
             EditorKey::Backspace => {
@@ -754,10 +939,17 @@ impl Editor {
             EditorMode::ConfirmQuit => "ÇIKIŞ?",
             EditorMode::GotoLinePrompt => "SATIR",
             EditorMode::ReplaceSearchPrompt | EditorMode::ReplaceWithPrompt => "DEĞİŞTİR",
+            EditorMode::QuickOpenPrompt => "HIZLI AÇ",
+        };
+        let tab_info = if self.tabs.len() > 1 {
+            format!(" [{}/{}]", self.active_tab + 1, self.tabs.len())
+        } else {
+            String::new()
         };
         let left = format!(
-            " [{}] {}{} ({})",
+            " [{}]{} {}{} ({})",
             mode_tag,
+            tab_info,
             file_label,
             dirty_mark,
             self.language.label()
@@ -802,6 +994,9 @@ impl Editor {
             EditorMode::ReplaceWithPrompt => {
                 format!("\x1b[1;35mDeğiştir (`{}` →):\x1b[0m {}\x1b[K", self.replace_from, self.prompt_input)
             }
+            EditorMode::QuickOpenPrompt => {
+                format!("\x1b[1;36mHızlı aç:\x1b[0m {}\x1b[K", self.prompt_input)
+            }
             EditorMode::ConfirmQuit => format!("\x1b[1;31m{}\x1b[0m\x1b[K", self.status),
             EditorMode::Normal => format!(
                 "\x1b[90m{}\x1b[0m\x1b[K",
@@ -823,7 +1018,7 @@ impl Editor {
                 (viewport_rows.saturating_sub(1)) as u16,
                 (8 + self.prompt_input.chars().count()).min(viewport_cols.saturating_sub(1)) as u16,
             ),
-            EditorMode::GotoLinePrompt | EditorMode::ReplaceSearchPrompt | EditorMode::ReplaceWithPrompt => (
+            EditorMode::GotoLinePrompt | EditorMode::ReplaceSearchPrompt | EditorMode::ReplaceWithPrompt | EditorMode::QuickOpenPrompt => (
                 (viewport_rows.saturating_sub(1)) as u16,
                 (12 + self.prompt_input.chars().count()).min(viewport_cols.saturating_sub(1)) as u16,
             ),
@@ -855,6 +1050,34 @@ impl Editor {
         }
         token.ansi_fg()
     }
+}
+
+fn find_first_matching_file(dir: &Path, query_lower: &str, depth: usize) -> Option<PathBuf> {
+    if depth > 4 {
+        return None;
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut dirs = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name == "target" || name == "node_modules" {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_file() {
+            if path.display().to_string().to_ascii_lowercase().contains(query_lower) {
+                return Some(path);
+            }
+        } else if path.is_dir() {
+            dirs.push(path);
+        }
+    }
+    for sub in dirs {
+        if let Some(found) = find_first_matching_file(&sub, query_lower, depth + 1) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {

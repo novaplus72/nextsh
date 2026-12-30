@@ -34,6 +34,9 @@ pub fn register_default_builtins(ctx: &mut ExecutionContext) {
         Arc::new(JobsCmd),
         Arc::new(FgCmd),
         Arc::new(BgCmd),
+        Arc::new(StatCmd),
+        Arc::new(WcCmd),
+        Arc::new(ZCmd),
     ];
     for cmd in cmds {
         ctx.register_command(cmd);
@@ -76,6 +79,9 @@ impl Command for CdCmd {
         })?;
         if let Some(p) = prev {
             std::env::set_var("OLDPWD", p.display().to_string());
+        }
+        if let Ok(new_dir) = std::env::current_dir() {
+            record_z_dir(&new_dir);
         }
         Ok(PipelineData::Empty)
     }
@@ -792,5 +798,236 @@ impl Command for BgCmd {
         } else {
             Ok(PipelineData::Value(Value::String("Arka plan işi yok.".to_string())))
         }
+    }
+}
+
+struct StatCmd;
+impl Command for StatCmd {
+    fn name(&self) -> &str {
+        "stat"
+    }
+    fn description(&self) -> &str {
+        "Dosya veya dizin bilgisini yapılandırılmış kayıt olarak gösterir"
+    }
+    fn signature(&self) -> Signature {
+        Signature {
+            usage: "stat <yol>".to_string(),
+            flags: Vec::new(),
+            accepts_pipeline_input: false,
+        }
+    }
+    fn run(&self, _ctx: &mut ExecutionContext, call: &EvaluatedCall, _input: PipelineData) -> Result<PipelineData, ShellError> {
+        let path = call.arg_string(0).ok_or_else(|| {
+            ShellError::new("STAT_ARGS", "Kullanım: `stat <yol>`").with_span(call.span)
+        })?;
+        let meta = fs::symlink_metadata(&path).map_err(|e| {
+            ShellError::new("STAT_FAILED", format!("`{}` okunamadı: {}", path, e)).with_span(call.span)
+        })?;
+        let kind = if meta.file_type().is_symlink() {
+            "symlink"
+        } else if meta.is_dir() {
+            "dir"
+        } else if meta.is_file() {
+            "file"
+        } else {
+            "other"
+        };
+        let mut rec = BTreeMap::new();
+        rec.insert("path".to_string(), Value::String(path));
+        rec.insert("type".to_string(), Value::String(kind.to_string()));
+        rec.insert("size_bytes".to_string(), Value::Int(meta.len() as i64));
+        rec.insert("readonly".to_string(), Value::Bool(meta.permissions().readonly()));
+        Ok(PipelineData::Value(Value::Record(rec)))
+    }
+}
+
+struct WcCmd;
+impl Command for WcCmd {
+    fn name(&self) -> &str {
+        "wc"
+    }
+    fn description(&self) -> &str {
+        "Satır, kelime, karakter ve bayt sayısını hesaplar"
+    }
+    fn signature(&self) -> Signature {
+        Signature {
+            usage: "wc [dosya]".to_string(),
+            flags: Vec::new(),
+            accepts_pipeline_input: true,
+        }
+    }
+    fn run(&self, _ctx: &mut ExecutionContext, call: &EvaluatedCall, input: PipelineData) -> Result<PipelineData, ShellError> {
+        let text = if let Some(path) = call.arg_string(0) {
+            const MAX_WC_BYTES: u64 = 32 * 1024 * 1024;
+            let meta = fs::metadata(&path).map_err(|e| {
+                ShellError::new("WC_FAILED", format!("`{}` denetlenemedi: {}", path, e)).with_span(call.span)
+            })?;
+            if !meta.is_file() || meta.len() > MAX_WC_BYTES {
+                return Err(ShellError::new("WC_LIMIT", "Dosya düzenli değil veya 32 MiB sınırını aşıyor").with_span(call.span));
+            }
+            fs::read_to_string(&path).map_err(|e| {
+                ShellError::new("WC_READ", format!("`{}` okunamadı: {}", path, e)).with_span(call.span)
+            })?
+        } else {
+            input.into_value().to_plain_string()
+        };
+        let mut rec = BTreeMap::new();
+        rec.insert("lines".to_string(), Value::Int(text.lines().count() as i64));
+        rec.insert("words".to_string(), Value::Int(text.split_whitespace().count() as i64));
+        rec.insert("chars".to_string(), Value::Int(text.chars().count() as i64));
+        rec.insert("bytes".to_string(), Value::Int(text.len() as i64));
+        Ok(PipelineData::Value(Value::Record(rec)))
+    }
+}
+
+fn z_store_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
+    Some(base.join("nextsh").join("zoxide.tsv"))
+}
+
+fn load_z_entries() -> Vec<(String, u64)> {
+    let Some(path) = z_store_path() else {
+        return Vec::new();
+    };
+    let Ok(content) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for line in content.lines() {
+        if let Some((score_str, dir)) = line.split_once('\t') {
+            if let Ok(score) = score_str.trim().parse::<u64>() {
+                if !dir.trim().is_empty() {
+                    entries.push((dir.to_string(), score));
+                }
+            }
+        }
+    }
+    entries
+}
+
+fn save_z_entries(entries: &[(String, u64)]) {
+    let Some(path) = z_store_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut sorted: Vec<&(String, u64)> = entries.iter().collect();
+    sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    sorted.truncate(200);
+    let body = sorted
+        .into_iter()
+        .map(|(dir, score)| format!("{}\t{}", score, dir))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let _ = fs::write(path, body);
+}
+
+pub fn record_z_dir(dir: &std::path::Path) {
+    let dir_str = dir.display().to_string();
+    if dir_str.trim().is_empty() || dir_str.contains('\t') || dir_str.contains('\n') {
+        return;
+    }
+    let mut entries = load_z_entries();
+    if let Some((_, score)) = entries.iter_mut().find(|(d, _)| d == &dir_str) {
+        *score = score.saturating_add(1);
+    } else {
+        entries.push((dir_str, 1));
+    }
+    save_z_entries(&entries);
+}
+
+fn best_z_match(entries: &[(String, u64)], query: &str) -> Option<String> {
+    let q = query.to_ascii_lowercase();
+    entries
+        .iter()
+        .filter(|(dir, _)| dir.to_ascii_lowercase().contains(&q))
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.len().cmp(&b.0.len()).reverse()))
+        .map(|(dir, _)| dir.clone())
+}
+
+struct ZCmd;
+impl Command for ZCmd {
+    fn name(&self) -> &str {
+        "z"
+    }
+    fn description(&self) -> &str {
+        "Sık gidilen dizinlere akıllı atlama yapar (zoxide benzeri)"
+    }
+    fn signature(&self) -> Signature {
+        Signature {
+            usage: "z [parça | -l | --add <yol>]".to_string(),
+            flags: vec!["-l".to_string(), "--add".to_string()],
+            accepts_pipeline_input: false,
+        }
+    }
+    fn completions(&self) -> Vec<CompletionSpec> {
+        vec![
+            CompletionSpec { value: "-l".to_string(), description: "Kayıtlı dizinleri sıralı listele".to_string() },
+            CompletionSpec { value: "--add".to_string(), description: "Dizini manuel ekle".to_string() },
+        ]
+    }
+    fn run(&self, _ctx: &mut ExecutionContext, call: &EvaluatedCall, _input: PipelineData) -> Result<PipelineData, ShellError> {
+        let first = call.arg_string(0);
+        if first.as_deref() == Some("-l") || first.is_none() {
+            let mut entries = load_z_entries();
+            entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            let rows: Vec<Value> = entries
+                .into_iter()
+                .map(|(dir, score)| {
+                    let mut m = BTreeMap::new();
+                    m.insert("score".to_string(), Value::Int(score as i64));
+                    m.insert("path".to_string(), Value::String(dir));
+                    Value::Record(m)
+                })
+                .collect();
+            if rows.is_empty() {
+                return Ok(PipelineData::Value(Value::String("Henüz kayıtlı dizin yok (`cd` ile gezindikçe dolar).".to_string())));
+            }
+            return Ok(PipelineData::Value(Value::List(rows)));
+        }
+        if first.as_deref() == Some("--add") {
+            let path = call.arg_string(1).ok_or_else(|| {
+                ShellError::new("Z_ARGS", "Kullanım: `z --add <yol>`").with_span(call.span)
+            })?;
+            let pb = PathBuf::from(&path);
+            if !pb.is_dir() {
+                return Err(ShellError::new("Z_NOT_DIR", format!("`{}` bir dizin değil", path)).with_span(call.span));
+            }
+            record_z_dir(&pb);
+            return Ok(PipelineData::Value(Value::String(format!("Eklendi: {}", path))));
+        }
+        let query = first.unwrap_or_default();
+        let entries = load_z_entries();
+        let Some(target) = best_z_match(&entries, &query) else {
+            return Err(ShellError::new("Z_NO_MATCH", format!("`{}` ile eşleşen kayıtlı dizin bulunamadı", query)).with_span(call.span));
+        };
+        let prev = std::env::current_dir().ok();
+        std::env::set_current_dir(&target).map_err(|e| {
+            ShellError::new("CD_FAILED", format!("`{}` dizinine geçilemedi: {}", target, e)).with_span(call.span)
+        })?;
+        if let Some(p) = prev {
+            std::env::set_var("OLDPWD", p.display().to_string());
+        }
+        record_z_dir(std::path::Path::new(&target));
+        Ok(PipelineData::Value(Value::String(target)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn z_best_match_prefers_highest_score() {
+        let entries = vec![
+            ("/home/u/projects/old-app".to_string(), 2),
+            ("/home/u/work/my-app".to_string(), 9),
+            ("/tmp/other".to_string(), 5),
+        ];
+        assert_eq!(best_z_match(&entries, "app"), Some("/home/u/work/my-app".to_string()));
+        assert_eq!(best_z_match(&entries, "missing"), None);
     }
 }

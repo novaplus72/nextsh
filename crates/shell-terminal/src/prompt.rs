@@ -114,6 +114,17 @@ impl NextshPrompt {
     }
 }
 
+/// Returns `true` when the working tree has staged or unstaged changes.
+pub fn detect_git_dirty(start_dir: &Path) -> bool {
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(start_dir)
+        .args(["status", "--porcelain", "--untracked-files=no"])
+        .output()
+        .map(|out| out.status.success() && !out.stdout.is_empty())
+        .unwrap_or(false)
+}
+
 /// Reads `.git/HEAD` without spawning a subprocess for low-latency prompt rendering.
 pub fn detect_git_branch(start_dir: &Path) -> Option<String> {
     let mut dir = Some(start_dir);
@@ -146,8 +157,15 @@ impl Prompt for NextshPrompt {
         let git = if self.config.show_git_branch {
             env::current_dir()
                 .ok()
-                .and_then(|d| detect_git_branch(&d))
-                .map(|b| format!(" ({})", b))
+                .and_then(|d| {
+                    let branch = detect_git_branch(&d)?;
+                    let dirty = if self.config.show_git_status && detect_git_dirty(&d) {
+                        "*"
+                    } else {
+                        ""
+                    };
+                    Some(format!(" ({}{})", branch, dirty))
+                })
                 .unwrap_or_default()
         } else {
             String::new()

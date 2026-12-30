@@ -87,4 +87,26 @@ mod tests {
         assert_eq!(ed.mode, EditorMode::ConfirmQuit);
         assert!(ed.handle_key(&mut store, EditorKey::Char('y'), 20, 60));
     }
+
+    #[test]
+    fn toggle_line_comment_and_move_lines() {
+        let mut buf = TextBuffer::from_text("let a = 1;\nlet b = 2;");
+        buf.toggle_line_comment("//");
+        assert_eq!(buf.line(0), "// let a = 1;");
+        buf.toggle_line_comment("//");
+        assert_eq!(buf.line(0), "let a = 1;");
+        assert!(buf.move_line_down());
+        assert_eq!(buf.line(0), "let b = 2;");
+        assert_eq!(buf.line(1), "let a = 1;");
+        assert!(buf.move_line_up());
+        assert_eq!(buf.line(0), "let a = 1;");
+    }
+
+    #[test]
+    fn backspace_deletes_empty_auto_pair() {
+        let mut buf = TextBuffer::from_text("()");
+        buf.cursor = Position { row: 0, col: 1 };
+        assert!(buf.backspace_pair());
+        assert_eq!(buf.to_text(), "");
+    }
 }

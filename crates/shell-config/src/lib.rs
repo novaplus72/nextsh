@@ -40,6 +40,7 @@ pub struct PromptConfig {
     pub right: String,
     pub indicator: String,
     pub show_git_branch: bool,
+    pub show_git_status: bool,
     pub show_duration: bool,
     pub show_exit_code: bool,
 }
@@ -51,6 +52,7 @@ impl Default for PromptConfig {
             right: "{duration} {exit_code}".to_string(),
             indicator: " > ".to_string(),
             show_git_branch: true,
+            show_git_status: false,
             show_duration: true,
             show_exit_code: true,
         }
@@ -112,6 +114,28 @@ impl Theme {
                 string_color: "green".to_string(),
                 variable_color: "cyan".to_string(),
             },
+            "high_contrast" => Self {
+                name: "high_contrast".to_string(),
+                prompt_color: "white".to_string(),
+                rprompt_color: "light_gray".to_string(),
+                ok_color: "light_green".to_string(),
+                error_color: "light_red".to_string(),
+                builtin_color: "light_cyan".to_string(),
+                keyword_color: "light_yellow".to_string(),
+                string_color: "light_green".to_string(),
+                variable_color: "light_magenta".to_string(),
+            },
+            "light" => Self {
+                name: "light".to_string(),
+                prompt_color: "blue".to_string(),
+                rprompt_color: "dark_gray".to_string(),
+                ok_color: "green".to_string(),
+                error_color: "red".to_string(),
+                builtin_color: "blue".to_string(),
+                keyword_color: "magenta".to_string(),
+                string_color: "green".to_string(),
+                variable_color: "cyan".to_string(),
+            },
             _ => Self::default(),
         }
     }
@@ -146,6 +170,12 @@ pub fn load_config() -> ShellConfig {
 }
 
 pub fn load_config_from(path: &Path) -> Result<ShellConfig, ShellError> {
+    const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+    let meta = fs::metadata(path)
+        .map_err(|e| ShellError::new("CONFIG_READ", format!("Yapılandırma denetlenemedi: {}", e)))?;
+    if !meta.is_file() || meta.len() > MAX_CONFIG_BYTES {
+        return Err(ShellError::new("CONFIG_TOO_LARGE", "Yapılandırma dosyası 1 MiB sınırını aşıyor"));
+    }
     let raw = fs::read_to_string(path)
         .map_err(|e| ShellError::new("CONFIG_READ", format!("Yapılandırma okunamadı: {}", e)))?;
     toml::from_str(&raw)
@@ -206,5 +236,10 @@ deploy = ["staging", "prod"]
         let t = Theme::builtin("solar");
         assert_eq!(t.name, "solar");
         assert_eq!(t.prompt_color, "yellow");
+        let hc = Theme::builtin("high_contrast");
+        assert_eq!(hc.name, "high_contrast");
+        assert_eq!(hc.prompt_color, "white");
+        let light = Theme::builtin("light");
+        assert_eq!(light.name, "light");
     }
 }

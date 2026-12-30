@@ -3,6 +3,7 @@ name: nextsh CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
 
@@ -35,3 +36,36 @@ jobs:
         with:
           targets: wasm32-wasip1
       - run: cargo check -p shell-editor --target wasm32-wasip1 --no-default-features
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, clippy, wasi-editor]
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: nextsh-linux-x86_64.tar.gz
+            bin: nextsh
+          - os: macos-latest
+            artifact: nextsh-macos.tar.gz
+            bin: nextsh
+          - os: windows-latest
+            artifact: nextsh-windows-x86_64.zip
+            bin: nextsh.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build -p shell-cli --release
+      - name: Package archive (Unix)
+        if: runner.os != 'Windows'
+        run: tar -czf "${{ matrix.artifact }}" -C target/release "${{ matrix.bin }}"
+      - name: Package archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path "target/release/${{ matrix.bin }}" -DestinationPath "${{ matrix.artifact }}"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.artifact }}

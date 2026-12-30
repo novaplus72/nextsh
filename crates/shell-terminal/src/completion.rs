@@ -23,6 +23,18 @@ const GIT_SUBCOMMANDS: &[(&str, &str)] = &[
     ("merge", "Dalları birleştirir"),
     ("rebase", "Commit tabanını taşır"),
     ("stash", "Geçici değişiklikleri saklar"),
+    ("summary", "Depo özetini tablo olarak gösterir"),
+    ("remote", "Uzak depoları listeler"),
+    ("tag", "Etiketleri listeler"),
+    ("contributors", "Katkıda bulunanları listeler"),
+];
+
+const MATH_SUBCOMMANDS: &[(&str, &str)] = &[
+    ("sum", "Sayıların toplamını hesaplar"),
+    ("avg", "Sayıların ortalamasını hesaplar"),
+    ("min", "En küçük değeri bulur"),
+    ("max", "En büyük değeri bulur"),
+    ("median", "Ortanca (medyan) değeri hesaplar"),
 ];
 
 const GIT_COMMON_FLAGS: &[(&str, &str)] = &[
@@ -211,7 +223,7 @@ impl NextshCompleter {
             if tokens.len() == 1 || (tokens.len() == 2 && !stage.ends_with(char::is_whitespace)) {
                 return self.complete_static(current_word, span, GIT_SUBCOMMANDS, true);
             }
-            if matches!(tokens.get(1).copied(), Some("checkout" | "switch" | "merge" | "rebase" | "branch")) {
+            if matches!(tokens.get(1).copied(), Some("checkout" | "switch" | "merge" | "rebase" | "branch" | "tag")) {
                 if let Ok(cwd) = std::env::current_dir() {
                     let mut scored: Vec<(u8, Suggestion)> = list_git_branches(&cwd)
                         .into_iter()
@@ -220,9 +232,33 @@ impl NextshCompleter {
                             Some((score, make_suggestion(b, Some("git dalı".to_string()), span, true)))
                         })
                         .collect();
+                    for tag in list_git_tags(&cwd) {
+                        if let Some(score) = match_score(current_word, &tag) {
+                            scored.push((score, make_suggestion(tag, Some("git etiketi".to_string()), span, true)));
+                        }
+                    }
                     if !scored.is_empty() {
                         return sort_and_extract(&mut scored);
                     }
+                }
+            }
+        }
+
+        if cmd == "math" && (tokens.len() == 1 || (tokens.len() == 2 && !stage.ends_with(char::is_whitespace))) {
+            return self.complete_static(current_word, span, MATH_SUBCOMMANDS, true);
+        }
+        if cmd == "kill" {
+            let pids = list_pids();
+            if !pids.is_empty() {
+                let mut scored: Vec<(u8, Suggestion)> = pids
+                    .into_iter()
+                    .filter_map(|pid| {
+                        let score = match_score(current_word, &pid)?;
+                        Some((score, make_suggestion(pid, Some("PID".to_string()), span, true)))
+                    })
+                    .collect();
+                if !scored.is_empty() {
+                    return sort_and_extract(&mut scored);
                 }
             }
         }
@@ -375,6 +411,42 @@ fn sort_and_extract(scored: &mut Vec<(u8, Suggestion)>) -> Vec<Suggestion> {
         }
     }
     out
+}
+
+pub fn list_git_tags(start_dir: &Path) -> Vec<String> {
+    let mut dir = Some(start_dir);
+    while let Some(current) = dir {
+        let tags = current.join(".git").join("refs").join("tags");
+        if tags.is_dir() {
+            let mut out = Vec::new();
+            collect_branch_files(&tags, "", &mut out);
+            out.sort();
+            return out;
+        }
+        dir = current.parent();
+    }
+    Vec::new()
+}
+
+pub fn list_pids() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(entries) = fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        let mut pids: Vec<String> = entries
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_digit()))
+            .collect();
+        pids.sort();
+        pids.truncate(64);
+        pids
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
 }
 
 pub fn list_git_branches(start_dir: &Path) -> Vec<String> {
@@ -586,6 +658,8 @@ mod tests {
         let completer = NextshCompleter::new(sample_builtins());
         assert!(completer.suggest("cargo cl", 8).iter().any(|s| s.value == "clippy"));
         assert!(completer.suggest("git st", 6).iter().any(|s| s.value == "status"));
+        assert!(completer.suggest("git sum", 7).iter().any(|s| s.value == "summary"));
+        assert!(completer.suggest("math me", 7).iter().any(|s| s.value == "median"));
     }
 
     #[test]

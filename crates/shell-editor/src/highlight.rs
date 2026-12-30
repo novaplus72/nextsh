@@ -58,7 +58,7 @@ impl Language {
         }
     }
 
-    fn line_comment(self) -> Option<&'static str> {
+    pub fn line_comment(self) -> Option<&'static str> {
         match self {
             Self::Rust | Self::JavaScript | Self::TypeScript | Self::C | Self::Css => Some("//"),
             Self::Python | Self::Toml | Self::Yaml | Self::Shell => Some("#"),

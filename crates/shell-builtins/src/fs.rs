@@ -224,6 +224,13 @@ fn walk_search(dir: &Path, needle: &str, out: &mut Vec<Value>, depth: usize) {
 }
 
 fn search_file(path: &Path, needle: &str, out: &mut Vec<Value>) {
+    const MAX_SEARCH_FILE_BYTES: u64 = 8 * 1024 * 1024;
+    let Ok(meta) = fs::metadata(path) else {
+        return;
+    };
+    if !meta.is_file() || meta.len() > MAX_SEARCH_FILE_BYTES {
+        return;
+    }
     let Ok(content) = fs::read_to_string(path) else {
         return;
     };

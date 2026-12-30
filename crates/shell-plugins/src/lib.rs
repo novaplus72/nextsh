@@ -38,6 +38,12 @@ pub struct PluginManifest {
 
 impl PluginManifest {
     pub fn load(path: &Path) -> Result<Self, ShellError> {
+        const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+        let meta = fs::metadata(path)
+            .map_err(|e| ShellError::new("PLUGIN_MANIFEST_READ", format!("Manifest denetlenemedi: {}", e)))?;
+        if !meta.is_file() || meta.len() > MAX_MANIFEST_BYTES {
+            return Err(ShellError::new("PLUGIN_MANIFEST_TOO_LARGE", "Eklenti manifesti 1 MiB sınırını aşıyor"));
+        }
         let raw = fs::read_to_string(path)
             .map_err(|e| ShellError::new("PLUGIN_MANIFEST_READ", format!("Eklenti manifesti okunamadı: {}", e)))?;
         let manifest: Self = toml::from_str(&raw)

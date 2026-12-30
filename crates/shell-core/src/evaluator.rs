@@ -198,10 +198,8 @@ fn eval_command_call(
             args,
             span: call.span,
         };
+        ctx.last_exit_code = 0;
         let result = cmd.run(ctx, &eval_call, input)?;
-        if !ctx.should_exit {
-            ctx.last_exit_code = 0;
-        }
         return Ok(result);
     }
 
